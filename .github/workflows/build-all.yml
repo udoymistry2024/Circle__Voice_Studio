@@ -133,21 +133,24 @@ jobs:
       - name: Build unsigned iOS app & package .ipa
         working-directory: mobile_app
         run: |
+          cd ios/App
+          pod install
           xcodebuild \
-            -workspace ios/App/App.xcworkspace \
+            -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build/output" \
             build
-          mkdir -p build/ipa/Payload ../dist
-          cp -R build/DerivedData/Build/Products/Release-iphoneos/App.app build/ipa/Payload/
-          cd build/ipa && zip -qry ../../dist/CircleStudio-iOS-unsigned.ipa Payload
+          mkdir -p "$PWD/build/ipa/Payload" ../../../dist
+          DIST_DIR="$(cd ../../../dist && pwd)"
+          cp -R "$PWD/build/output/App.app" "$PWD/build/ipa/Payload/"
+          cd "$PWD/build/ipa" && zip -qry "${DIST_DIR}/CircleStudio-iOS-unsigned.ipa" Payload
       - uses: actions/upload-artifact@v4
         with:
           name: CircleStudio-iOS-ipa
