@@ -2777,8 +2777,8 @@
       }
 
       body.is-kb-open .editor-panel {
-        padding: 8px 10px;
-        gap: 6px;
+        padding: 7px 10px;
+        gap: 5px;
       }
 
       body.is-kb-open .editor-tools .stat-pill {
@@ -2790,19 +2790,22 @@
       }
 
       body.is-kb-open .chips-row .chip {
-        min-block-size: 29px;
+        min-block-size: 28px;
         padding: 2px 9px 2px 7px;
         font-size: 0.72rem;
       }
 
       body.is-kb-open .script-editor,
       body.is-kb-open textarea {
-        min-height: 92px;
+        min-height: 76px;
+        padding: 10px 12px;
+        scroll-padding-block: 10px;
       }
 
       body.is-kb-open .mobile-bottom-bar {
         padding-top: 6px;
         padding-bottom: 6px;
+        gap: 6px 8px;
       }
 
       body.is-kb-open .mobile-voice-chip,
@@ -3241,6 +3244,27 @@
 
       .mobile-bottom-bar #mobile-progress-box:not(.hidden) {
         grid-column: 1 / -1;
+        grid-row: 2;
+        width: 100%;
+        min-width: 0;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding-top: 2px;
+      }
+
+      .mobile-bottom-bar #mobile-progress-box progress {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 6px;
+      }
+
+      .mobile-bottom-bar #mobile-gen-status {
+        flex: 0 0 auto;
+        font-size: 0.72rem;
+        line-height: 1.2;
+        white-space: nowrap;
       }
 
       .mobile-bottom-actions {
@@ -4144,11 +4168,6 @@
         <span id="mobile-char-mini" class="muted tabular">0 chars</span>
       </div>
 
-      <div id="mobile-progress-box" class="progress-wrap hidden">
-        <progress id="mobile-gen-progress" max="100" value="0"></progress>
-        <span id="mobile-gen-status" class="muted tabular">Starting...</span>
-      </div>
-
       <div class="mobile-bottom-actions">
         <button type="button" id="mobile-generate-btn" class="btn primary generate-cta">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -4162,6 +4181,11 @@
           </svg>
           <span>Stop</span>
         </button>
+      </div>
+
+      <div id="mobile-progress-box" class="progress-wrap hidden">
+        <progress id="mobile-gen-progress" max="100" value="0"></progress>
+        <span id="mobile-gen-status" class="muted tabular">Starting...</span>
       </div>
     </div>
 
