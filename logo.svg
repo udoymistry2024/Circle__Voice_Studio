@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="waveGrad" x1="14" y1="16" x2="50" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#e879f9"/>
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="44" y1="10" x2="54" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle Studio Badge -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bgGrad)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#glowGrad)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="white" stroke-opacity="0.16" stroke-width="1.5"/>
+
+  <!-- Acoustic M-Wave Crest -->
+  <rect x="14" y="20" width="5.5" height="24" rx="2.75" fill="url(#waveGrad)"/>
+  <rect x="22" y="25" width="5.5" height="14" rx="2.75" fill="url(#waveGrad)" fill-opacity="0.92"/>
+  <rect x="29.25" y="16" width="5.5" height="32" rx="2.75" fill="url(#waveGrad)"/>
+  <rect x="36.5" y="25" width="5.5" height="14" rx="2.75" fill="url(#waveGrad)" fill-opacity="0.92"/>
+  <rect x="44.5" y="20" width="5.5" height="24" rx="2.75" fill="url(#waveGrad)"/>
+
+  <!-- Subtle AI Voice Sparkle -->
+  <path d="M50 9.5L51.2 12.8L54.5 14L51.2 15.2L50 18.5L48.8 15.2L45.5 14L48.8 12.8L50 9.5Z" fill="url(#sparkGrad)"/>
+</svg>

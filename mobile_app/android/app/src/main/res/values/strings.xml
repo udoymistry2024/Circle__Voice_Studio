@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Circle Studio</string>
+    <string name="title_activity_main">Circle Studio</string>
+    <string name="package_name">com.circlestudio.tts</string>
+    <string name="custom_url_scheme">com.circlestudio.tts</string>
+</resources>

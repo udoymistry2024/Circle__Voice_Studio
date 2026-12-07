@@ -1,0 +1,17 @@
+{
+  "appId": "com.circlestudio.tts",
+  "appName": "Circle Studio",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

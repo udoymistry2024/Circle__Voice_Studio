@@ -1,0 +1,174 @@
+name: Build Circle Studio (All Platforms)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip pyinstaller pywebview pillow
+      - name: Generate icon & build EXE
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; from PIL import Image; out = Path('build/windows'); out.mkdir(parents=True, exist_ok=True); Image.open('New_Logo.png').convert('RGBA').save(out / 'circle_studio.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          $root = (Get-Location).Path
+          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+            --name "Circle Studio" `
+            --icon "$root\build\windows\circle_studio.ico" `
+            --add-data "$root\web_ui.html;." `
+            --add-data "$root\New_Logo.png;." `
+            --add-data "$root\logo.svg;." `
+            --add-data "$root\build\windows\circle_studio.ico;." `
+            --distpath dist --workpath build/pyinstaller --specpath build desktop_app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CircleStudio-Windows-exe
+          path: dist/Circle Studio.exe
+
+  build-linux:
+    name: Linux (.deb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Debian package
+        run: |
+          chmod +x build_scripts/build_linux_deb.sh
+          bash build_scripts/build_linux_deb.sh
+          dpkg-deb --info dist/circle-studio_1.0.0_amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CircleStudio-Linux-deb
+          path: dist/circle-studio_*.deb
+
+  build-android:
+    name: Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install npm dependencies & sync Android
+        working-directory: mobile_app
+        run: |
+          npm install
+          npm run prepare:www
+          npx cap sync android
+      - name: Build Debug APK
+        working-directory: mobile_app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          mkdir -p ../../dist
+          cp app/build/outputs/apk/debug/app-debug.apk ../../dist/CircleStudio.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CircleStudio-Android-apk
+          path: dist/CircleStudio.apk
+
+  build-macos:
+    name: macOS (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: python3 -m pip install --upgrade pip pyinstaller pywebview pillow
+      - name: Create macOS .icns icon & build .app + .dmg
+        run: |
+          mkdir -p build/macos/circle_studio.iconset dist
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz New_Logo.png --out build/macos/circle_studio.iconset/icon_${sz}x${sz}.png >/dev/null
+            sz2=$((sz * 2))
+            sips -z $sz2 $sz2 New_Logo.png --out build/macos/circle_studio.iconset/icon_${sz}x${sz}@2x.png >/dev/null
+          done
+          iconutil -c icns build/macos/circle_studio.iconset -o build/macos/circle_studio.icns
+          pyinstaller --noconfirm --clean --windowed \
+            --name "Circle Studio" \
+            --icon "$(pwd)/build/macos/circle_studio.icns" \
+            --osx-bundle-identifier com.circlestudio.tts \
+            --add-data "$(pwd)/web_ui.html:." \
+            --add-data "$(pwd)/New_Logo.png:." \
+            --add-data "$(pwd)/logo.svg:." \
+            --distpath dist --workpath build/pyinstaller --specpath build desktop_app.py
+          hdiutil create -volname "Circle Studio" -srcfolder "dist/Circle Studio.app" -ov -format UDZO "dist/CircleStudio-macOS.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CircleStudio-macOS-dmg
+          path: dist/CircleStudio-macOS.dmg
+
+  build-ios:
+    name: iOS (unsigned .ipa)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install npm dependencies & sync iOS
+        working-directory: mobile_app
+        run: |
+          npm install
+          npm run prepare:www
+          npx cap sync ios
+      - name: Archive unsigned iOS app & package .ipa
+        working-directory: mobile_app
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            archive \
+            -archivePath build/CircleStudio.xcarchive
+          mkdir -p build/ipa/Payload ../dist
+          cp -R build/CircleStudio.xcarchive/Products/Applications/App.app build/ipa/Payload/
+          cd build/ipa && zip -qry ../../dist/CircleStudio-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CircleStudio-iOS-ipa
+          path: dist/CircleStudio-iOS-unsigned.ipa
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux, build-android, build-macos, build-ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create GitHub Release with all installers
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/Circle Studio.exe
+            release-assets/circle-studio_*.deb
+            release-assets/CircleStudio.apk
+            release-assets/CircleStudio-macOS.dmg
+            release-assets/CircleStudio-iOS-unsigned.ipa
