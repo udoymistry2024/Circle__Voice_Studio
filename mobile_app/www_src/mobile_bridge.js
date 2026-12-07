@@ -7,6 +7,13 @@
   const OUTPUTS_DIR = "outputs";
   const INDEX_FILE = "outputs/index.json";
   const STORAGE_BASE_URL_KEY = "circle_studio_mobile_base_url";
+  const STORAGE_API_KEY_KEY = "circle_studio_mobile_api_key";
+
+  const PREVIEW_SAMPLES = {
+    bn: "হ্যালো! আমি সার্কেল স্টুডিওর একটি ভয়েস। আজকের স্ক্রিপ্টের জন্য প্রস্তুত?",
+    en: "Hello! This is a Circle Studio voice preview. Ready to bring your script to life?",
+    hi: "नमस्ते! यह सर्कल स्टूडियो की आवाज़ का प्रीव्यू है।",
+  };
 
   const upstreamFetch = window.fetch.bind(window);
   const blobCache = new Map();
@@ -23,9 +30,19 @@
     let url = String(raw || "").trim();
     if (!url) return "";
     if (!/^https?:\/\//i.test(url)) {
-      url = "http://" + url;
+      const isLocal = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(url);
+      url = (isLocal ? "http://" : "https://") + url;
     }
     return url.replace(/\/+$/, "");
+  }
+
+  function buildAuthHeaders(apiKey, extra = {}) {
+    const headers = Object.assign({ "ngrok-skip-browser-warning": "true" }, extra);
+    const key = String(apiKey || "").trim();
+    if (key) {
+      headers.Authorization = `Bearer ${key}`;
+    }
+    return headers;
   }
 
   function jsonResponse(data, status = 200) {
@@ -33,6 +50,13 @@
       status,
       headers: { "Content-Type": "application/json" },
     });
+  }
+
+  function formatTimestamp(dateObj = new Date()) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())} ${pad(
+      dateObj.getHours()
+    )}:${pad(dateObj.getMinutes())}`;
   }
 
   function sanitizeVoiceSlug(voice) {
@@ -75,41 +99,40 @@
     return out;
   }
 
-  function extractPcmFromWav(wavBytes) {
-    if (wavBytes.length < 44) {
-      return wavBytes;
-    }
-    const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
-    const riff =
-      String.fromCharCode(wavBytes[0], wavBytes[1], wavBytes[2], wavBytes[3]);
+  function extractPcmIfWav(bytes) {
+    if (bytes.length < 44) return bytes;
+    const riff = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
     if (riff !== "RIFF") {
-      return wavBytes;
+      // Raw PCM s16le
+      return bytes.subarray(0, bytes.length & ~1);
     }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let offset = 12;
-    while (offset + 8 <= wavBytes.length) {
+    while (offset + 8 <= bytes.length) {
       const id = String.fromCharCode(
-        wavBytes[offset],
-        wavBytes[offset + 1],
-        wavBytes[offset + 2],
-        wavBytes[offset + 3]
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3]
       );
       const size = view.getUint32(offset + 4, true);
       const dataStart = offset + 8;
       if (id === "data") {
-        const end = Math.min(wavBytes.length, dataStart + size);
-        return wavBytes.subarray(dataStart, end);
+        const end = Math.min(bytes.length, dataStart + size);
+        return bytes.subarray(dataStart, end & ~1);
       }
       offset = dataStart + size + (size % 2);
     }
-    return wavBytes.subarray(44);
+    return bytes.subarray(44);
   }
 
   function cleanPcmChunk(pcmBytes, aggressive = true) {
-    const sampleCount = Math.floor(pcmBytes.length / 2);
+    const usableLen = pcmBytes.length & ~1;
+    const sampleCount = Math.floor(usableLen / 2);
     if (sampleCount < 240) {
-      return pcmBytes;
+      return pcmBytes.subarray(0, usableLen);
     }
-    const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, sampleCount * 2);
+    const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, usableLen);
     const samples = new Int16Array(sampleCount);
     for (let i = 0; i < sampleCount; i++) {
       samples[i] = view.getInt16(i * 2, true);
@@ -157,7 +180,7 @@
     }
 
     const fadeIn = Math.min(240, Math.floor(trimmedLen / 4));
-    const fadeOut = Math.min(600, Math.floor(trimmedLen / 4));
+    const fadeOut = Math.min(360, Math.floor(trimmedLen / 4));
     const out = new Uint8Array(trimmedLen * 2);
     const outView = new DataView(out.buffer);
     for (let i = 0; i < trimmedLen; i++) {
@@ -201,15 +224,20 @@
     return out;
   }
 
-  function splitScriptIntoChunks(text, maxChars = 260) {
+  function splitScriptIntoChunks(text, maxChars = 1200) {
     const cleanText = String(text || "").replace(/\r\n/g, "\n").trim();
     if (!cleanText) return [];
-    const limit = Math.max(80, Math.min(800, Number(maxChars) || 260));
-    const paragraphs = cleanText.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    const limit = Math.max(80, Math.min(2000, Number(maxChars) || 1200));
+    const paragraphs = cleanText.split(/\n\s*\n+/).map((p) => p.trim()).filter(Boolean);
     const chunks = [];
 
     paragraphs.forEach((para, pIdx) => {
-      const sentences = para.match(/[^.!?।|\n]+[.!?।|]*\s*/g) || [para];
+      const collapsed = para.replace(/\s+/g, " ").trim();
+      if (collapsed.length <= limit) {
+        chunks.push({ text: collapsed, paragraphBreakAfter: pIdx < paragraphs.length - 1 });
+        return;
+      }
+      const sentences = collapsed.match(/[^.!?।|\n]+[.!?।|]*\s*/g) || [collapsed];
       let current = "";
       for (const rawSent of sentences) {
         const sent = rawSent.trim();
@@ -260,17 +288,28 @@
         headers: options.headers || {},
         data: options.data,
         responseType: "json",
-        connectTimeout: 20000,
-        readTimeout: 90000,
+        connectTimeout: 25000,
+        readTimeout: 120000,
       });
+      const parsed =
+        typeof res.data === "string"
+          ? (() => {
+              try {
+                return JSON.parse(res.data);
+              } catch (_e) {
+                return { error: res.data };
+              }
+            })()
+          : res.data;
       if (res.status < 200 || res.status >= 300) {
+        const errField = parsed?.error;
         const msg =
-          typeof res.data === "object" && res.data?.detail
-            ? res.data.detail
-            : `HTTP ${res.status}`;
-        throw new Error(msg);
+          (typeof errField === "object" ? errField?.message : errField) ||
+          parsed?.detail ||
+          `Server returned HTTP ${res.status}`;
+        throw new Error(String(msg));
       }
-      return typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+      return parsed;
     }
 
     const resp = await upstreamFetch(url, {
@@ -278,10 +317,22 @@
       headers: options.headers,
       body: options.data ? JSON.stringify(options.data) : undefined,
     });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
+    const text = await resp.text();
+    let parsed = {};
+    try {
+      parsed = JSON.parse(text);
+    } catch (_e) {
+      parsed = { error: text };
     }
-    return resp.json();
+    if (!resp.ok) {
+      const errField = parsed?.error;
+      const msg =
+        (typeof errField === "object" ? errField?.message : errField) ||
+        parsed?.detail ||
+        `HTTP ${resp.status}`;
+      throw new Error(String(msg));
+    }
+    return parsed;
   }
 
   async function remoteBinary(url, bodyObj, headers = {}) {
@@ -294,7 +345,7 @@
         data: bodyObj,
         responseType: "arraybuffer",
         connectTimeout: 25000,
-        readTimeout: 180000,
+        readTimeout: 240000,
       });
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`TTS HTTP ${res.status}`);
@@ -338,9 +389,7 @@
           directory: "DATA",
           recursive: true,
         });
-      } catch (_err) {
-        // Directory may already exist
-      }
+      } catch (_err) {}
       try {
         const res = await Filesystem.readFile({
           path: INDEX_FILE,
@@ -403,36 +452,42 @@
     }
     const blobUrl = URL.createObjectURL(new Blob([wavBytes], { type: "audio/wav" }));
     blobCache.set(filename, blobUrl);
+    const dlUrl = `/api/audio/${encodeURIComponent(filename)}?download=1`;
     const entry = {
       filename,
       voice: meta.voice || "",
       size_bytes: wavBytes.length,
       duration_s: meta.duration_s,
-      modified_at: Math.floor(Date.now() / 1000),
+      created_at: formatTimestamp(new Date()),
+      elapsed_s: meta.elapsed_s ?? null,
+      audio_url: blobUrl,
       url: blobUrl,
-      download_url: `/api/audio/${encodeURIComponent(filename)}`,
+      download_url: dlUrl,
     };
     outputsIndex = [entry, ...list.filter((x) => x.filename !== filename)];
     await saveOutputsIndex();
     return entry;
   }
 
-  function applyPresetDefaults(payload) {
-    const body = {
-      input: payload.chunkText,
-      voice: payload.voice || "anirban",
-      response_format: "wav",
-      temperature: Number(payload.temperature ?? 0.9),
-      top_p: Number(payload.top_p ?? 1.0),
-      repetition_penalty: Number(payload.repetition_penalty ?? 0.8),
+  function buildSpeechPayload(params, chunkText) {
+    const langVal = String(params.lang || params.language || "").trim();
+    const payload = {
+      model: "maya3",
+      input: chunkText,
+      voice: params.voice || "anirban",
+      response_format: "pcm",
+      normalize: params.normalize !== false,
+      temperature: Number(params.temperature ?? 0.9),
+      top_p: Number(params.top_p ?? 1.0),
+      repetition_penalty: Number(params.repetition_penalty ?? 0.8),
     };
-    if (payload.language && payload.language !== "auto") {
-      body.language = payload.language;
+    if (langVal && langVal !== "auto") {
+      payload.language = langVal;
     }
-    if (payload.seed !== null && payload.seed !== undefined && payload.seed !== "") {
-      body.seed = Number(payload.seed);
+    if (params.seed !== null && params.seed !== undefined && params.seed !== "") {
+      payload.seed = Number(params.seed);
     }
-    return body;
+    return payload;
   }
 
   async function runSynthesisJob(job) {
@@ -440,6 +495,7 @@
     const allPcmParts = [];
     const silencePcm = buildSilencePcm(job.params.pause_ms ?? 250);
     const baseUrl = job.baseUrl;
+    const headers = buildAuthHeaders(job.apiKey);
 
     try {
       for (let idx = 0; idx < job.chunks.length; idx++) {
@@ -449,37 +505,29 @@
           return;
         }
         const chunk = job.chunks[idx];
-        const reqBody = applyPresetDefaults({
-          chunkText: chunk.text,
-          voice: job.params.voice,
-          language: job.params.language,
-          temperature: job.params.temperature,
-          top_p: job.params.top_p,
-          repetition_penalty: job.params.repetition_penalty,
-          seed: job.params.seed,
-        });
-
-        const wavBytes = await remoteBinary(`${baseUrl}/v1/audio/speech`, reqBody, {
-          "ngrok-skip-browser-warning": "true",
-        });
+        const reqBody = buildSpeechPayload(job.params, chunk.text);
+        const rawBytes = await remoteBinary(`${baseUrl}/v1/audio/speech`, reqBody, headers);
         if (job.cancelled) {
           job.status = "cancelled";
           job.closeStream();
           return;
         }
 
-        let pcm = extractPcmFromWav(wavBytes);
-        if (job.params.clean_chunks !== false) {
-          pcm = cleanPcmChunk(pcm, true);
-        }
+        let pcm = extractPcmIfWav(rawBytes);
+        pcm = cleanPcmChunk(pcm, true);
 
         if (pcm.length > 0) {
           allPcmParts.push(pcm);
           job.pushPcm(pcm);
         }
-        if (chunk.paragraphBreakAfter && silencePcm.length > 0 && idx < job.chunks.length - 1) {
-          allPcmParts.push(silencePcm);
-          job.pushPcm(silencePcm);
+        if (silencePcm.length > 0 && idx < job.chunks.length - 1) {
+          const gap = chunk.paragraphBreakAfter
+            ? silencePcm
+            : silencePcm.subarray(0, (silencePcm.length >> 1) & ~1);
+          if (gap.length > 0) {
+            allPcmParts.push(gap);
+            job.pushPcm(gap);
+          }
         }
         job.doneChunks = idx + 1;
       }
@@ -500,11 +548,12 @@
       const saved = await saveTakeToDevice(filename, wavBytes, {
         voice: job.params.voice,
         duration_s: durationS,
+        elapsed_s: elapsedS,
       });
 
       job.status = "done";
       job.filename = filename;
-      job.audioUrl = saved.url;
+      job.audioUrl = saved.audio_url;
       job.downloadUrl = saved.download_url;
       job.durationS = durationS;
       job.elapsedS = elapsedS;
@@ -517,9 +566,9 @@
     }
   }
 
-  function createJob(params, baseUrl) {
+  function createJob(params, baseUrl, apiKey) {
     const jobId = `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    const chunks = splitScriptIntoChunks(params.text, params.max_chars || 260);
+    const chunks = splitScriptIntoChunks(params.text, params.max_chars || 1200);
     let controllerRef = null;
     const pendingPcm = [];
     let streamClosed = false;
@@ -543,6 +592,7 @@
     const job = {
       jobId,
       baseUrl,
+      apiKey,
       params,
       chunks,
       doneChunks: 0,
@@ -586,14 +636,16 @@
     return init.body;
   }
 
-  function getActiveBaseUrl(payload) {
-    const candidate = normalizeBaseUrl(
-      payload?.base_url || localStorage.getItem(STORAGE_BASE_URL_KEY) || ""
-    );
-    if (!candidate) {
+  function resolveUrlAndKey(payload) {
+    const raw = payload?.url || payload?.base_url || localStorage.getItem(STORAGE_BASE_URL_KEY) || "";
+    const baseUrl = normalizeBaseUrl(raw);
+    if (!baseUrl) {
       throw new Error("Server URL not connected yet. Open Settings / Connect first.");
     }
-    return candidate;
+    const apiKey = String(
+      payload?.api_key ?? localStorage.getItem(STORAGE_API_KEY_KEY) ?? ""
+    ).trim();
+    return { baseUrl, apiKey };
   }
 
   async function handleApiFetch(pathname, init) {
@@ -602,13 +654,23 @@
     if (pathname === "/api/connect" && method === "POST") {
       try {
         const body = await parseRequestJson(init);
-        const baseUrl = normalizeBaseUrl(body.base_url);
-        if (!baseUrl) return jsonResponse({ ok: false, error: "Empty Server URL" }, 400);
-        const headers = { "ngrok-skip-browser-warning": "true" };
+        const rawUrl = body.url || body.base_url || "";
+        const apiKey = String(body.api_key || "").trim();
+        const baseUrl = normalizeBaseUrl(rawUrl);
+        if (!baseUrl) {
+          return jsonResponse({ ok: false, error: "Endpoint URL is required." }, 400);
+        }
+        const headers = buildAuthHeaders(apiKey);
         const health = await remoteJson(`${baseUrl}/health`, { headers });
-        const voicesResp = await remoteJson(`${baseUrl}/v1/voices`, { headers });
-        const voices = Array.isArray(voicesResp) ? voicesResp : voicesResp?.voices || [];
+        let voices = [];
+        try {
+          const voicesResp = await remoteJson(`${baseUrl}/v1/voices`, { headers });
+          voices = Array.isArray(voicesResp) ? voicesResp : voicesResp?.voices || [];
+        } catch (_vErr) {
+          voices = [];
+        }
         localStorage.setItem(STORAGE_BASE_URL_KEY, baseUrl);
+        localStorage.setItem(STORAGE_API_KEY_KEY, apiKey);
         return jsonResponse({ ok: true, base_url: baseUrl, health, voices });
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || "Connection failed" }, 502);
@@ -617,37 +679,34 @@
 
     if (pathname === "/api/clone-voice" && method === "POST") {
       try {
-        const form = init?.body;
-        if (!(form instanceof FormData)) {
-          return jsonResponse({ ok: false, error: "Expected FormData" }, 400);
-        }
-        const formBaseUrl = form.get("base_url");
-        const baseUrl = getActiveBaseUrl({ base_url: formBaseUrl });
-        const forwardForm = new FormData();
-        for (const [k, v] of form.entries()) {
-          if (k !== "base_url") forwardForm.append(k, v);
-        }
-        const resp = await upstreamFetch(`${baseUrl}/v1/voices`, {
-          method: "POST",
-          headers: { "ngrok-skip-browser-warning": "true" },
-          body: forwardForm,
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
+        const body = await parseRequestJson(init);
+        const { baseUrl, apiKey } = resolveUrlAndKey(body);
+        const voiceId = String(body.voice_id || "").trim().replace(/\s+/g, "_");
+        const refAudioB64 = String(body.ref_audio_b64 || "").trim();
+        const refText = String(body.ref_text || "").trim();
+        const mode = String(body.mode || "icl_spk").trim().toLowerCase();
+        if (!voiceId || !refAudioB64) {
           return jsonResponse(
-            { ok: false, error: data?.detail || data?.error || `HTTP ${resp.status}` },
-            resp.status
+            { ok: false, error: "Voice name and reference audio are required." },
+            400
           );
         }
-        const voiceId = data.voice_id || data.id || String(form.get("name") || "cloned");
-        const voice = data.voice || {
+        const payload = {
           voice_id: voiceId,
-          name: String(form.get("name") || voiceId),
-          gender: String(form.get("gender") || "neutral"),
-          language: String(form.get("language") || "en"),
-          description: String(form.get("description") || ""),
+          ref_audio_b64: refAudioB64,
+          lang: body.lang || "bn",
+          mode: ["icl_spk", "icl", "spk"].includes(mode) ? mode : "icl_spk",
+          replace: body.replace !== undefined ? Boolean(body.replace) : true,
         };
-        return jsonResponse({ ok: true, voice_id: voiceId, voice });
+        if (refText) {
+          payload.ref_text = refText;
+        }
+        const data = await remoteJson(`${baseUrl}/v1/voices`, {
+          method: "POST",
+          headers: buildAuthHeaders(apiKey, { "Content-Type": "application/json" }),
+          data: payload,
+        });
+        return jsonResponse({ ok: true, voice_id: voiceId, voice: data });
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || "Voice clone failed" }, 502);
       }
@@ -656,23 +715,29 @@
     if (pathname === "/api/preview-voice" && method === "POST") {
       try {
         const body = await parseRequestJson(init);
-        const baseUrl = getActiveBaseUrl(body);
-        const lang = String(body.language || "bn").toLowerCase();
-        const sampleText =
-          lang.startsWith("bn")
-            ? "হ্যালো! আমি সার্কেল স্টুডিওর কণ্ঠস্বর।"
-            : "Hello! This is a voice preview from Circle Studio.";
-        const wavBytes = await remoteBinary(
+        const { baseUrl, apiKey } = resolveUrlAndKey(body);
+        const langRaw = String(body.lang || body.language || "bn").trim().toLowerCase();
+        const langKey = Object.prototype.hasOwnProperty.call(PREVIEW_SAMPLES, langRaw)
+          ? langRaw
+          : "bn";
+        const rawBytes = await remoteBinary(
           `${baseUrl}/v1/audio/speech`,
           {
-            input: sampleText,
+            model: "maya3",
+            input: PREVIEW_SAMPLES[langKey],
             voice: body.voice || "anirban",
-            language: lang === "auto" ? undefined : lang,
-            response_format: "wav",
-            temperature: 0.75,
+            response_format: "pcm",
+            normalize: true,
+            language: langKey,
+            seed: 42,
+            temperature: 0.85,
+            top_p: 0.95,
+            repetition_penalty: 0.8,
           },
-          { "ngrok-skip-browser-warning": "true" }
+          buildAuthHeaders(apiKey)
         );
+        const pcm = cleanPcmChunk(extractPcmIfWav(rawBytes), true);
+        const wavBytes = encodeWav(pcm);
         return new Response(wavBytes, {
           status: 200,
           headers: { "Content-Type": "audio/wav" },
@@ -685,11 +750,11 @@
     if (pathname === "/api/generate" && method === "POST") {
       try {
         const body = await parseRequestJson(init);
-        const baseUrl = getActiveBaseUrl(body);
+        const { baseUrl, apiKey } = resolveUrlAndKey(body);
         if (!String(body.text || "").trim()) {
-          return jsonResponse({ ok: false, error: "Script text is empty" }, 400);
+          return jsonResponse({ ok: false, error: "Please enter some text to synthesize." }, 400);
         }
-        const job = createJob(body, baseUrl);
+        const job = createJob(body, baseUrl, apiKey);
         return jsonResponse({ ok: true, job_id: job.jobId }, 202);
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || "Generate failed" }, 400);
@@ -741,7 +806,14 @@
         const blobUrl = await getTakeBlobUrl(item.filename);
         if (!blobUrl) continue;
         totalSize += item.size_bytes || 0;
-        hydrated.push(Object.assign({}, item, { url: blobUrl }));
+        hydrated.push(
+          Object.assign({}, item, {
+            audio_url: blobUrl,
+            url: blobUrl,
+            download_url: `/api/audio/${encodeURIComponent(item.filename)}?download=1`,
+            created_at: item.created_at || formatTimestamp(new Date()),
+          })
+        );
       }
       if (hydrated.length !== list.length) {
         outputsIndex = hydrated;
@@ -856,7 +928,9 @@
 
   window.CircleMobileBridge = {
     async saveWav(filename) {
-      const cleanName = decodeURIComponent(String(filename || "").split("/").pop() || "take.wav");
+      const cleanName = decodeURIComponent(
+        String(filename || "take.wav").split("?")[0].split("/").pop() || "take.wav"
+      );
       const bytes = await readTakeBytes(cleanName);
       if (!bytes) {
         return { ok: false, error: "File not found on device" };
@@ -896,9 +970,7 @@
             url: shareUri,
             dialogTitle: "Save or Share Audio",
           });
-        } catch (_cancelErr) {
-          // User closed share sheet; file may already be in Documents
-        }
+        } catch (_cancelErr) {}
       }
       return { ok: true, saved_path: savedLocation || cleanName };
     },
